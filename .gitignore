@@ -1,0 +1,33 @@
+# Local secrets and environments
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Frontend and runtime
+node_modules/
+dist/
+.runtime/
+*.log
+*.pid
+*.tsbuildinfo
+
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Course documents stay local
+官方文档/
+资料/
+笔记/
