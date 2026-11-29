@@ -9,8 +9,9 @@
 - 已完成：Python 项目初始化与 uv 依赖管理。
 - 已完成：Pydantic Settings 配置加载、统一日志配置。
 - 已完成：FastAPI 启动入口、`GET /health` 健康接口。
-- 已编写：PostgreSQL 异步连接池、会话工厂与应用生命周期管理。
-- 正在学习：产品列表查询的接口规范及分层开发，产品接口尚未注册。
+- 已完成：PostgreSQL 异步连接池、会话工厂与应用生命周期管理。
+- 已完成第三章：产品 ORM 模型、响应 Schema、Repository / Service / Router 分层及依赖注入。
+- 已完成：产品列表查询，以及按多个险种、最低保费条件和每类数量筛选推荐候选产品。
 - 后续计划：会话管理、保险咨询 Agent、RAG 与多 Agent 流程。
 
 ## 目录
@@ -19,6 +20,8 @@
 agent-service/
   app/core/       配置与日志
   app/infra/      数据库基础设施
+  app/common/     ORM 统一基类与时间戳混入类
+  app/modules/product/  产品查询业务
   app/main.py     FastAPI 入口
   notebooks/      学习实验
   .env.example    配置模板
@@ -47,6 +50,15 @@ uv run python -m app.main
 接口文档地址：<http://127.0.0.1:8001/docs>。
 
 当前启动流程会检查数据库连接，PostgreSQL 不可用时后端无法完成启动。当前 `DatabaseSettings.url` 尚未显式拼入 `DB_NAME`；用户名和库名不同时，需要先修正该连接地址配置，不能假定它会连接到预期库。
+
+### 已实现的产品接口
+
+- `GET /api/v1/products`：可按 `category` 查询有效产品，按 ID 升序返回。
+- `GET /api/v1/products/candidates`：必传 `categories`，支持重复查询参数传入多个险种；重复险种会去重。`premium_min` 可选，筛选产品最低保费严格小于该值的记录；`limit_per_category` 默认为 5，至少为 1。每个险种按最低保费升序、ID 升序选取，未设置保费筛选时空保费排在最后。
+
+分类取值：`medical`、`critical_illness`、`accident`、`life`。候选产品查询只生成备选名单，尚未涉及 AI 推荐决策。
+
+候选产品接口已连接现有 PostgreSQL 数据完成只读验证，覆盖多分类、数量限制、重复分类、保费边界、参数校验和原列表接口，共 12 项检查。
 
 ### 前端
 
