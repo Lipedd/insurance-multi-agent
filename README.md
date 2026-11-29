@@ -12,7 +12,8 @@
 - 已完成：PostgreSQL 异步连接池、会话工厂与应用生命周期管理。
 - 已完成第三章：产品 ORM 模型、响应 Schema、Repository / Service / Router 分层及依赖注入。
 - 已完成：产品列表查询，以及按多个险种、最低保费条件和每类数量筛选推荐候选产品。
-- 后续计划：会话管理、保险咨询 Agent、RAG 与多 Agent 流程。
+- 已完成第四章会话管理代码：创建、列表、重命名、删除及统一业务异常处理；使用 `x-user-id` 请求头模拟当前用户，支持标题校验、归属校验和事务回滚。
+- 后续计划：保险咨询 Agent、RAG 与多 Agent 流程。
 
 ## 目录
 
@@ -22,6 +23,7 @@ agent-service/
   app/infra/      数据库基础设施
   app/common/     ORM 统一基类与时间戳混入类
   app/modules/product/  产品查询业务
+  app/modules/chat_thread/  会话业务
   app/main.py     FastAPI 入口
   notebooks/      学习实验
   .env.example    配置模板
@@ -59,6 +61,29 @@ uv run python -m app.main
 分类取值：`medical`、`critical_illness`、`accident`、`life`。候选产品查询只生成备选名单，尚未涉及 AI 推荐决策。
 
 候选产品接口已连接现有 PostgreSQL 数据完成只读验证，覆盖多分类、数量限制、重复分类、保费边界、参数校验和原列表接口，共 12 项检查。
+
+### 会话接口
+
+`POST /api/v1/chat-threads`，请求头必传 `x-user-id`（正整数，开发时使用 `1`）。请求体示例：`{"title":"保险咨询"}`；传 `{}` 时标题默认为“新会话”。标题去除首尾空格后要求 1～200 个字符。成功返回 HTTP 200，包含 `id`、`title`、`created_at`、`updated_at`。
+
+`GET /api/v1/chat-threads`，请求头同样必传 `x-user-id`，无需请求体。返回该用户的会话数组，按更新时间倒序、创建时间倒序排列；无会话时返回 `[]`。
+
+`PATCH /api/v1/chat-threads/{thread_id}`，请求头同样必传 `x-user-id`，请求体与创建共用标题 Schema。成功返回 HTTP 200 和更新后的会话信息，包括刷新后的 `updated_at`。
+
+`DELETE /api/v1/chat-threads/{thread_id}`，使用相同用户请求头，无需请求体；成功返回 HTTP 204 且响应体为空。当前仅删除会话元数据，尚未接入 LangGraph 状态清理。
+
+重命名和删除同时按会话 ID、用户 ID 查找，会话不存在或归属不匹配统一返回 HTTP 400：`{"code":"CHAT_THREAD_NOT_FOUND","message":"会话不存在或不属于当前用户"}`。格式非法的 UUID、标题或用户请求头返回 422。统一异常处理器只处理 `ApplicationError` 及其子类，意外程序故障仍属于服务器错误。
+
+目前请求头仅用于模拟身份，并非真实登录认证。
+
+在 `agent-service` 目录运行会话集成测试（需要可连接的 PostgreSQL 和已初始化的表）：
+
+```powershell
+$env:RUN_DATABASE_TESTS="1"
+uv run python -X utf8 -m unittest discover -s tests -v
+```
+
+测试使用外层事务和保存点，结束后回滚测试数据。13 组测试覆盖标题规则、用户归属、列表排序与隔离、空列表、创建后重新查询、重命名与时间刷新、删除与重复删除、统一错误响应、增改删异常回滚以及原接口回归。
 
 ### 前端
 
