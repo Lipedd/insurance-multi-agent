@@ -19,7 +19,10 @@ dist/
 .runtime/
 *.log
 *.pid
+.playwright-cli/
+output/playwright/
 *.tsbuildinfo
+agent-service/data/
 
 # IDE and OS
 .idea/

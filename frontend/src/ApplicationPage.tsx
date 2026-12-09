@@ -1,130 +1,267 @@
+import { useEffect, useState } from "react";
 import {
-  ArrowLeftOutlined,
-  CheckCircleOutlined,
-  FileTextOutlined,
-  HeartOutlined,
-  IdcardOutlined,
-  PayCircleOutlined,
-  SafetyCertificateOutlined,
-} from '@ant-design/icons';
-import { Alert, Button, Steps } from 'antd';
-import { useState } from 'react';
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Space,
+  Steps,
+} from "antd";
+import { business } from "./api";
+import type { AuthSession } from "./types";
 
-import { ApiError, markPlanItemInsured } from './api';
-import type { AuthSession } from './types';
+export function EnrollmentForm({
+  orderId,
+  onDone,
+}: {
+  orderId: string;
+  onDone: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function pay(values: any) {
+    setBusy(true);
+    setError("");
+    try {
+      await business(`/orders/${orderId}/pay`, {
+        method: "POST",
+        body: JSON.stringify(values),
+      });
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Form layout="vertical" onFinish={pay}>
+      <Alert
+        type="warning"
+        showIcon
+        message="教学模拟投保，不会扣款，生成的保单不具有保险效力"
+      />
+      {error && <Alert type="error" message={error} />}
+      <Form.Item
+        name="holder_name"
+        label="投保人姓名"
+        rules={[{ required: true, min: 2 }]}
+      >
+        <Input />
+      </Form.Item>
+      <Form.Item
+        name="insured_name"
+        label="被保人姓名"
+        rules={[{ required: true, min: 2 }]}
+      >
+        <Input />
+      </Form.Item>
+      <Form.Item
+        name="insured_id_no"
+        label="被保人证件号（可使用18位演示数据，仅保存脱敏结果）"
+        rules={[{ required: true, pattern: /^\d{17}[\dXx]$/ }]}
+      >
+        <Input maxLength={18} />
+      </Form.Item>
+      <Form.Item
+        name="insured_phone"
+        label="联系手机"
+        rules={[{ required: true, pattern: /^1\d{10}$/ }]}
+      >
+        <Input maxLength={11} />
+      </Form.Item>
+      <Form.Item
+        name="accepted_notice"
+        valuePropName="checked"
+        rules={[
+          {
+            validator: (_, v) =>
+              v
+                ? Promise.resolve()
+                : Promise.reject(new Error("请确认演示说明")),
+          },
+        ]}
+      >
+        <Checkbox>已了解本流程仅为教学模拟，不产生真实保障。</Checkbox>
+      </Form.Item>
+      <Form.Item
+        name="accepted_health"
+        valuePropName="checked"
+        rules={[
+          {
+            validator: (_, v) =>
+              v
+                ? Promise.resolve()
+                : Promise.reject(new Error("请确认健康告知说明")),
+          },
+        ]}
+      >
+        <Checkbox>
+          已了解真实投保需要按保险公司要求完成健康告知和核保。
+        </Checkbox>
+      </Form.Item>
+      <Button htmlType="submit" type="primary" loading={busy}>
+        确认模拟支付并生成保单
+      </Button>
+    </Form>
+  );
+}
 
-interface ApplicationPageProps {
+export function ApplicationPage({
+  onBack,
+}: {
   session: AuthSession;
   onBack: () => void;
   onSessionExpired: () => void;
-}
-
-const APPLICATION_STEPS = [
-  { title: '保费试算', icon: <PayCircleOutlined /> },
-  { title: '客户告知', icon: <FileTextOutlined /> },
-  { title: '健康告知', icon: <HeartOutlined /> },
-  { title: '保单信息', icon: <IdcardOutlined /> },
-  { title: '确认支付', icon: <CheckCircleOutlined /> },
-];
-
-export function ApplicationPage({ session, onBack, onSessionExpired }: ApplicationPageProps) {
-  const params = new URLSearchParams(window.location.search);
-  const productId = params.get('product_id');
-  const planId = params.get('plan_id');
-  const itemId = params.get('item_id');
-  const [currentStep, setCurrentStep] = useState(0);
-  const [paying, setPaying] = useState(false);
-  const [paid, setPaid] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function pay() {
-    if (!planId || !itemId || paying || paid) return;
-    setPaying(true);
-    setError(null);
+}) {
+  const params = new URLSearchParams(location.search);
+  const pid = params.get("product_id");
+  const [product, setProduct] = useState<any>(null);
+  const [schema, setSchema] = useState<any>(null);
+  const [quote, setQuote] = useState<any>(null);
+  const [order, setOrder] = useState<any>(null);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [key] = useState(() =>
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join(""),
+  );
+  useEffect(() => {
+    Promise.all([
+      business(`/products/${pid}`),
+      business(`/products/${pid}/pricing-schema`),
+    ])
+      .then(([p, s]) => {
+        setProduct(p);
+        setSchema(s.schema);
+      })
+      .catch((e) => setError(e.message));
+  }, [pid]);
+  async function calculate(answers: any) {
+    setBusy(true);
+    setError("");
     try {
-      await markPlanItemInsured(session.user.id, planId, itemId);
-      setPaid(true);
-    } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 401) {
-        onSessionExpired();
-        return;
-      }
-      setError(reason instanceof Error ? reason.message : '支付失败，请稍后重试');
+      setQuote(
+        await business("/premium/quote", {
+          method: "POST",
+          body: JSON.stringify({ product_id: Number(pid), answers }),
+        }),
+      );
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
-      setPaying(false);
+      setBusy(false);
     }
   }
-
-  const isLastStep = currentStep === APPLICATION_STEPS.length - 1;
-
+  async function create() {
+    setBusy(true);
+    setError("");
+    try {
+      setOrder(
+        await business("/orders", {
+          method: "POST",
+          body: JSON.stringify({
+            quote_ids: [quote.quote_id],
+            idempotency_key: key,
+            plan_id: params.get("plan_id") || null,
+            item_id: params.get("item_id") || null,
+          }),
+        }),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
-    <div className="application-page">
-      <header className="advisor-header">
-        <div className="brand">
-          <span className="brand__mark"><SafetyCertificateOutlined /></span>
-          <span><strong>安心保</strong><small>投保流程</small></span>
-        </div>
-        <div>
-          <span>{session.user.displayName || session.user.username}</span>
-          <Button icon={<ArrowLeftOutlined />} onClick={onBack}>返回顾问</Button>
-        </div>
-      </header>
-
-      <main className="application-shell">
-        <section className="application-header">
-          <div>
-            <span>当前产品</span>
-            <h1>{productId ? `产品 ID：${productId}` : '未选择产品'}</h1>
-            <p>投保以页面流程为主，顾问负责解释条款、填写项和注意事项。</p>
-          </div>
-        </section>
-
-        <section className="application-flow">
-          <Steps current={paid ? APPLICATION_STEPS.length : currentStep} items={APPLICATION_STEPS} />
-          {error ? <Alert showIcon type="error" message={error} /> : null}
-          {paid ? (
+    <main style={{ maxWidth: 900, margin: "30px auto", padding: 20 }}>
+      <Space>
+        <Button onClick={onBack}>返回</Button>
+        <a href="/account">我的方案 / 订单 / 保单</a>
+      </Space>
+      <h1>{product?.name || "产品试算与模拟投保"}</h1>
+      {product && (
+        <p>
+          {product.insurer} · {product.description}
+        </p>
+      )}
+      <Steps
+        current={done ? 3 : order ? 2 : quote ? 1 : 0}
+        items={[
+          { title: "填写试算条件" },
+          { title: "确认报价" },
+          { title: "模拟投保" },
+        ]}
+        style={{ marginBottom: 24 }}
+      />
+      {error && <Alert type="error" message={error} />}
+      {done ? (
+        <Alert type="success" message="模拟保单已生成，可前往“我的保单”查看" />
+      ) : order ? (
+        <Card title={`订单 ${order.order_number} · ¥${order.total_premium}`}>
+          <EnrollmentForm orderId={order.id} onDone={() => setDone(true)} />
+        </Card>
+      ) : quote ? (
+        <Card title={`演示年保费 ¥${quote.annual_premium}`}>
+          <Alert type="warning" message={quote.warnings.join("；")} />
+          <p>报价有效期至 {new Date(quote.expires_at).toLocaleString()}</p>
+          <Space>
+            <Button onClick={() => setQuote(null)}>重新试算</Button>
+            <Button type="primary" loading={busy} onClick={create}>
+              创建订单并填写投保信息
+            </Button>
+          </Space>
+        </Card>
+      ) : schema ? (
+        <Card title={schema.title}>
+          <Form layout="vertical" onFinish={calculate}>
             <Alert
-              showIcon
-              type="success"
-              message="投保成功"
-              description="保单状态已更新为投保成功，后续可以在理赔演示中查询到这份保单。"
+              type="info"
+              message="试算模板与费率仅用于演示，不代表保险公司的实际承保条件和价格。"
             />
-          ) : (
-            <div className="application-step-body">
-              <h2>{APPLICATION_STEPS[currentStep].title}</h2>
-              <p>演示版本暂不填写本步骤内容，点击按钮直接进入下一步。</p>
-              {!planId || !itemId ? (
-                <Alert
-                  showIcon
-                  type="warning"
-                  message="缺少方案项信息"
-                  description="当前入口没有携带 plan_id 或 item_id，无法在支付后更新投保状态。请从保险方案产品卡片进入投保流程。"
-                />
-              ) : null}
-              <div className="application-actions">
-                {currentStep > 0 ? (
-                  <Button onClick={() => setCurrentStep((step) => step - 1)}>上一步</Button>
-                ) : null}
-                {isLastStep ? (
-                  <Button
-                    type="primary"
-                    icon={<PayCircleOutlined />}
-                    loading={paying}
-                    disabled={!planId || !itemId}
-                    onClick={() => void pay()}
-                  >
-                    支付
-                  </Button>
-                ) : (
-                  <Button type="primary" onClick={() => setCurrentStep((step) => step + 1)}>
-                    下一步
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-      </main>
-    </div>
+            {schema.fields.map((f: any) => {
+              const options = f.options || schema[f.options_ref];
+              return (
+                <Form.Item
+                  key={f.key}
+                  name={f.key}
+                  label={f.label}
+                  rules={[
+                    { required: f.required, message: "请填写" + f.label },
+                  ]}
+                >
+                  {options ? (
+                    <Select
+                      options={options.map((o: any) =>
+                        typeof o === "object"
+                          ? o
+                          : { value: o, label: String(o) },
+                      )}
+                    />
+                  ) : (
+                    <InputNumber
+                      min={f.min ?? 0}
+                      max={f.max ?? 100000000}
+                      precision={f.type === "integer" ? 0 : 2}
+                      style={{ width: "100%" }}
+                    />
+                  )}
+                </Form.Item>
+              );
+            })}
+            <Button type="primary" htmlType="submit" loading={busy}>
+              计算演示保费
+            </Button>
+          </Form>
+        </Card>
+      ) : null}
+    </main>
   );
 }

@@ -9,6 +9,8 @@ import structlog
 
 def configure_logging(level: str = "INFO") -> None:
     """配置彩色控制台日志。"""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     log_level = _log_level(level)
 

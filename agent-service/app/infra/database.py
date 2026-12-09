@@ -22,6 +22,7 @@ engine: AsyncEngine = create_async_engine(
     echo=settings.db.echo,                  # 是否打印SQL语句
     pool_size=settings.db.pool_size,        # 连接池中长期保留的连接数
     max_overflow=settings.db.max_overflow,  # 连接池满后，允许临时创建的额外连接数
+    pool_timeout=settings.db.pool_timeout,  # 等待可用连接的超时时间
     pool_recycle=settings.db.pool_recycle,  # 连接存活超过该时间后，在下次取出时重新创建
     pool_pre_ping=True,                     # 从连接池取出连接时，先检查连接是否有效
 )

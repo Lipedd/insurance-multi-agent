@@ -1,0 +1,5 @@
+# 资源有限的虚拟机可使用 Windows 上 npm run build 的结果。
+FROM nginx:1.26.3-alpine
+ENV BACKEND_HOST=backend BACKEND_PORT=8001
+COPY dist /usr/share/nginx/html
+COPY nginx.conf /etc/nginx/templates/default.conf.template

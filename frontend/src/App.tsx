@@ -1,17 +1,24 @@
-import { useEffect, useState } from 'react';
+import { KnowledgePage } from "./KnowledgePage";
+import { AccountPage } from "./AccountPage";
+import { business } from "./api";
+import { useEffect, useState } from "react";
 
-import { AdvisorPage } from './AdvisorPage';
-import { ApplicationPage } from './ApplicationPage';
-import { clearSession, readSession, saveSession } from './auth';
-import { HomePage } from './HomePage';
-import type { AuthSession } from './types';
+import { AdvisorPage } from "./AdvisorPage";
+import { ApplicationPage } from "./ApplicationPage";
+import { clearSession, readSession, saveSession } from "./auth";
+import { HomePage } from "./HomePage";
+import type { AuthSession } from "./types";
 
 function navigate(path: string) {
-  window.history.pushState({}, '', path);
-  window.dispatchEvent(new PopStateEvent('popstate'));
+  window.history.pushState({}, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
-function applyPath(target: { productId: string; planId: string; itemId: string }) {
+function applyPath(target: {
+  productId: string;
+  planId: string;
+  itemId: string;
+}) {
   const params = new URLSearchParams({
     product_id: target.productId,
     plan_id: target.planId,
@@ -22,12 +29,14 @@ function applyPath(target: { productId: string; planId: string; itemId: string }
 
 export default function App() {
   const [path, setPath] = useState(window.location.pathname);
-  const [session, setSession] = useState<AuthSession | null>(() => readSession());
+  const [session, setSession] = useState<AuthSession | null>(() =>
+    readSession(),
+  );
 
   useEffect(() => {
     const updatePath = () => setPath(window.location.pathname);
-    window.addEventListener('popstate', updatePath);
-    return () => window.removeEventListener('popstate', updatePath);
+    window.addEventListener("popstate", updatePath);
+    return () => window.removeEventListener("popstate", updatePath);
   }, []);
 
   function authenticated(nextSession: AuthSession) {
@@ -36,33 +45,39 @@ export default function App() {
   }
 
   function logout() {
+    void business("/auth/logout", { method: "POST" }).finally(() =>
+      clearSession(),
+    );
     clearSession();
     setSession(null);
-    if (path === '/advisor' || path === '/apply') navigate('/');
+    if (path === "/advisor" || path === "/apply") navigate("/");
   }
 
   function sessionExpired() {
     clearSession();
     setSession(null);
-    navigate('/');
+    navigate("/");
   }
 
-  if (path === '/advisor' && session) {
+  if (path === "/knowledge" && session) return <KnowledgePage />;
+  if (path === "/account" && session) return <AccountPage />;
+
+  if (path === "/advisor" && session) {
     return (
       <AdvisorPage
         session={session}
-        onBack={() => navigate('/')}
+        onBack={() => navigate("/")}
         onSessionExpired={sessionExpired}
         onApplyProduct={(target) => navigate(applyPath(target))}
       />
     );
   }
 
-  if (path === '/apply' && session) {
+  if (path === "/apply" && session) {
     return (
       <ApplicationPage
         session={session}
-        onBack={() => navigate('/advisor')}
+        onBack={() => navigate("/advisor")}
         onSessionExpired={sessionExpired}
       />
     );
@@ -71,10 +86,12 @@ export default function App() {
   return (
     <HomePage
       session={session}
-      initialAuthOpen={path === '/advisor' || path === '/apply'}
+      initialAuthOpen={path !== "/"}
       onAuthenticated={authenticated}
       onLogout={logout}
-      onConsult={() => navigate('/advisor')}
+      onConsult={() =>
+        navigate(path === "/" ? "/advisor" : path + window.location.search)
+      }
     />
   );
 }

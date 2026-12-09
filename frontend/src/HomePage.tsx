@@ -97,6 +97,7 @@ export function HomePage({
           <div className="site-actions">
             {session ? (
               <>
+                <a href="/account">我的方案 / 订单 / 保单</a>
                 <span className="user-name">{session.user.displayName || session.user.username}</span>
                 <Button type="text" onClick={onLogout}>退出</Button>
               </>
@@ -197,6 +198,7 @@ export function HomePage({
         {selectedProduct ? (
           <div className="product-detail">
             <p>{selectedProduct.description}</p>
+            {session && <Button type="primary" href={`/apply?product_id=${selectedProduct.id}`}>保费试算与模拟投保</Button>}
             <dl>
               <div><dt>承保公司</dt><dd>{selectedProduct.insurer}</dd></div>
               <div><dt>保险类型</dt><dd>{CATEGORY_LABELS[selectedProduct.category]}</dd></div>

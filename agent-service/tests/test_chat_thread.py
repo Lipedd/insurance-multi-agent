@@ -1,3 +1,10 @@
+from typing import Annotated
+from fastapi import Header
+from app.modules.auth.dependencies import get_current_user_id
+
+async def test_identity(user_id: Annotated[int, Header(alias="x-user-id", gt=0)]):
+    return user_id
+
 """会话 CRUD 集成测试：设置 RUN_DATABASE_TESTS=1 后运行 unittest discover。
 
 使用已配置的 PostgreSQL，通过外层事务与保存点隔离测试，结束时全部回滚。
@@ -6,7 +13,8 @@
 import os
 import unittest
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import httpx
@@ -25,6 +33,12 @@ class ChatThreadTests(unittest.IsolatedAsyncioTestCase):
         self.connection = await engine.connect()
         self.transaction = await self.connection.begin()
         self.original_overrides = app.dependency_overrides.copy()
+        self.original_agent = getattr(app.state, "agent", None)
+        self.agent = SimpleNamespace(
+            aget_state=AsyncMock(return_value=SimpleNamespace(values={})),
+            checkpointer=SimpleNamespace(adelete_thread=AsyncMock()),
+        )
+        app.state.agent = self.agent
 
         async def test_session():
             async with AsyncSession(
@@ -35,6 +49,7 @@ class ChatThreadTests(unittest.IsolatedAsyncioTestCase):
                 yield session
 
         app.dependency_overrides[get_session] = test_session
+        app.dependency_overrides[get_current_user_id] = test_identity
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
             base_url="http://test",
@@ -44,6 +59,10 @@ class ChatThreadTests(unittest.IsolatedAsyncioTestCase):
         await self.client.aclose()
         self.app.dependency_overrides.clear()
         self.app.dependency_overrides.update(self.original_overrides)
+        if self.original_agent is None:
+            del self.app.state.agent
+        else:
+            self.app.state.agent = self.original_agent
         try:
             await self.transaction.rollback()
         finally:
@@ -171,11 +190,9 @@ class ChatThreadTests(unittest.IsolatedAsyncioTestCase):
     async def test_route_documentation_and_existing_products(self):
         spec = (await self.client.get("/openapi.json")).json()
         operation = spec["paths"]["/api/v1/chat-threads"]["post"]
-        user_header = next(p for p in operation["parameters"] if p["name"] == "x-user-id")
-        self.assertEqual(user_header["in"], "header")
-        self.assertTrue(user_header["required"])
-        listing = spec["paths"]["/api/v1/chat-threads"]["get"]
-        self.assertTrue(next(p for p in listing["parameters"] if p["name"] == "x-user-id")["required"])
+        self.assertEqual(operation['security'], [{'HTTPBearer': []}])
+        listing = spec['paths']['/api/v1/chat-threads']['get']
+        self.assertEqual(listing['security'], [{'HTTPBearer': []}])
         self.assertEqual((await self.client.get("/health")).status_code, 200)
         response = await self.client.get("/api/v1/products", params={"category": "medical"})
         self.assertEqual(response.status_code, 200)
@@ -233,6 +250,67 @@ class ChatThreadTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.json(), expected)
         self.assertEqual(dict(await self._stored_thread(thread["id"])), thread)
 
+    async def test_history_filters_messages_and_preserves_order(self):
+        from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+        thread = await self._seed_thread(1)
+        self.agent.aget_state.return_value = SimpleNamespace(values={"messages": [
+            SystemMessage(content="内部提示词"),
+            HumanMessage(content="我今年30岁"),
+            AIMessage(content=""),
+            ToolMessage(content="内部工具结果", tool_call_id="test-tool"),
+            AIMessage(content="可以了解医疗险。"),
+            HumanMessage(content="我多大？"),
+            AIMessage(content="你今年30岁。"),
+        ]})
+        response = await self.client.get(
+            f"/api/v1/chat-threads/{thread['id']}/messages", headers={"x-user-id": "1"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"thread_id": str(thread["id"]), "messages": [
+            {"role": "user", "content": "我今年30岁", "additional_info": None},
+            {"role": "assistant", "content": "可以了解医疗险。", "additional_info": None},
+            {"role": "user", "content": "我多大？", "additional_info": None},
+            {"role": "assistant", "content": "你今年30岁。", "additional_info": None},
+        ], "interrupt": None})
+        self.agent.aget_state.assert_awaited_once_with(
+            {"configurable": {"thread_id": str(thread["id"])}}
+        )
+
+    async def test_history_without_checkpoints_is_empty(self):
+        thread = await self._seed_thread(1)
+        response = await self.client.get(
+            f"/api/v1/chat-threads/{thread['id']}/messages", headers={"x-user-id": "1"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["messages"], [])
+
+    async def test_history_rejects_foreign_missing_and_invalid_requests(self):
+        thread = await self._seed_thread(1)
+        responses = []
+        for tid in (thread["id"], uuid4()):
+            response = await self.client.get(
+                f"/api/v1/chat-threads/{tid}/messages", headers={"x-user-id": "2"}
+            )
+            self.assertEqual(response.status_code, 400)
+            responses.append(response.json())
+        self.assertEqual(responses[0], responses[1])
+        for tid, headers in [("invalid", {"x-user-id": "1"}), (thread["id"], {}),
+                             (thread["id"], {"x-user-id": "0"})]:
+            response = await self.client.get(f"/api/v1/chat-threads/{tid}/messages", headers=headers)
+            self.assertEqual(response.status_code, 422)
+        self.agent.aget_state.assert_not_awaited()
+        self.agent.checkpointer.adelete_thread.assert_not_awaited()
+
+    async def test_checkpoint_delete_failure_keeps_business_thread(self):
+        thread = await self._seed_thread(1)
+        self.agent.checkpointer.adelete_thread.side_effect = RuntimeError("模拟检查点删除失败")
+        response = await self.client.delete(
+            f"/api/v1/chat-threads/{thread['id']}", headers={"x-user-id": "1"}
+        )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(dict(await self._stored_thread(thread["id"])), thread)
+
     async def test_delete_only_target_and_repeat_returns_business_error(self):
         owner = uuid4().int % (2**60) + 10000
         target = await self._seed_thread(owner)
@@ -243,6 +321,7 @@ class ChatThreadTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.delete(url, headers=headers)
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response.content, b"")
+        self.agent.checkpointer.adelete_thread.assert_awaited_once_with(str(target["id"]))
         self.assertIsNone(await self._stored_thread(target["id"]))
         self.assertEqual(dict(await self._stored_thread(sibling["id"])), sibling)
         self.assertEqual(dict(await self._stored_thread(foreign["id"])), foreign)

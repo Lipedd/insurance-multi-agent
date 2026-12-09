@@ -225,7 +225,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
 
   async function sendMessage() {
     const content = input.trim();
-    if (!content || sending) return;
+    if (!content || sending || pendingInterrupt) return;
     setInput('');
     setSending(true);
     setError(null);
@@ -245,6 +245,8 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
           removeEmptyAssistantMessage();
         },
       });
+      // 工具调用前的临时说明可能也流过来；结束后以持久化消息和引用为准。
+      await loadMessages(threadId);
       setThreads((current) =>
         current.map((thread) =>
           thread.id === threadId
@@ -290,6 +292,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
           removeEmptyAssistantMessage();
         },
       });
+      await loadMessages(activeThreadId);
     } catch (reason) {
       if (isUnauthorized(reason)) {
         onSessionExpired();
@@ -297,6 +300,10 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
       }
       setError(reason instanceof Error ? reason.message : '操作提交失败');
       removeEmptyAssistantMessage();
+      try {
+        const history = await getChatHistory(userId, activeThreadId);
+        setPendingInterrupt(history.interrupt);
+      } catch { /* 保留原错误，由用户刷新重试。 */ }
     } finally {
       setSending(false);
     }
@@ -331,6 +338,8 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
   return (
     <div className="advisor-page">
       <header className="advisor-header">
+<a href="/account">我的方案 / 订单 / 保单</a>
+
         <div className="brand">
           <span className="brand__mark"><SafetyCertificateOutlined /></span>
           <span><strong>安心保</strong><small>智能顾问</small></span>
@@ -434,7 +443,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
               value={input}
               autoSize={{ minRows: 1, maxRows: 4 }}
               placeholder="描述你的保险需求，例如：30岁，有医保，预算每年3000元，想配置医疗险和重疾险"
-              disabled={sending}
+              disabled={sending || Boolean(pendingInterrupt)}
               onChange={(event) => setInput(event.target.value)}
               onPressEnter={(event) => {
                 if (!event.shiftKey) {
@@ -443,7 +452,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
                 }
               }}
             />
-            <Button type="primary" icon={<SendOutlined />} loading={sending} onClick={() => void sendMessage()}>
+            <Button type="primary" icon={<SendOutlined />} loading={sending} disabled={Boolean(pendingInterrupt)} onClick={() => void sendMessage()}>
               发送
             </Button>
           </div>

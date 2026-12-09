@@ -1,66 +1,96 @@
-import { LockOutlined, UserOutlined } from '@ant-design/icons';
-import { Form, Input, Modal } from 'antd';
-
-import { DEFAULT_SESSION } from './auth';
-import type { AuthSession } from './types';
-
-interface AuthModalProps {
-  open: boolean;
-  onCancel: () => void;
-  onSuccess: (session: AuthSession) => void;
-}
-
-interface AuthFormValues {
-  username: string;
-  password: string;
-}
-
+import { useState } from "react";
+import { Alert, Button, Form, Input, Modal, Segmented } from "antd";
+import { normalizeSession } from "./auth";
+import type { AuthSession } from "./types";
 export function AuthModal({
   open,
   onCancel,
   onSuccess,
-}: AuthModalProps) {
-  function submit() {
-    onSuccess(DEFAULT_SESSION);
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onSuccess: (s: AuthSession) => void;
+}) {
+  const [mode, setMode] = useState("登录");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(values: Record<string, string>) {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch(
+        "/api/v1/auth/" + (mode === "登录" ? "login" : "register"),
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(values),
+        },
+      );
+      const data = await r.json();
+      if (!r.ok)
+        throw new Error(data.message || "请检查填写的账号、邮箱及密码");
+      onSuccess(normalizeSession(data));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
-
   return (
     <Modal
       open={open}
-      title={null}
+      title="欢迎来到安心保"
       footer={null}
-      width={420}
       onCancel={onCancel}
       destroyOnHidden
       centered
     >
-      <div className="auth-modal__header">
-        <h2>欢迎来到安心保</h2>
-        <p>登录后可使用智能顾问服务</p>
-      </div>
-      <Form<AuthFormValues>
+      <Segmented
+        options={["登录", "注册"]}
+        value={mode}
+        onChange={(v) => {
+          setMode(v);
+          setError("");
+        }}
+      />
+      {error && (
+        <Alert type="error" message={error} style={{ marginTop: 16 }} />
+      )}
+      <Form
+        key={mode}
         layout="vertical"
-        initialValues={{ username: 'heima', password: '123456' }}
         onFinish={submit}
-        requiredMark={false}
+        style={{ marginTop: 20 }}
       >
         <Form.Item
-          label="用户名"
+          label={mode === "登录" ? "用户名 / 邮箱" : "用户名"}
           name="username"
-          rules={[{ required: true, message: '请输入用户名' }]}
+          rules={[{ required: true, min: 2 }]}
         >
-          <Input prefix={<UserOutlined />} size="large" readOnly />
+          <Input autoComplete="username" />
         </Form.Item>
+        {mode === "注册" && (
+          <Form.Item
+            label="邮箱"
+            name="email"
+            rules={[{ required: true, type: "email" }]}
+          >
+            <Input autoComplete="email" />
+          </Form.Item>
+        )}
         <Form.Item
           label="密码"
           name="password"
-          rules={[{ required: true, min: 6, message: '密码至少需要 6 位' }]}
+          rules={[{ required: true, min: 6 }]}
         >
-          <Input.Password prefix={<LockOutlined />} size="large" readOnly />
+          <Input.Password
+            autoComplete={mode === "登录" ? "current-password" : "new-password"}
+          />
         </Form.Item>
-        <button className="auth-submit" type="submit">
-          登录
-        </button>
+        <Button type="primary" htmlType="submit" block loading={busy}>
+          {mode}
+        </Button>
       </Form>
     </Modal>
   );

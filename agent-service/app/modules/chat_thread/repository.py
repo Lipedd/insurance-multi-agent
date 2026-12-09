@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import ChatThread
@@ -9,6 +9,11 @@ from .models import ChatThread
 class ChatThreadRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
+
+    async def try_lock(self, thread_id):
+        # 事务覆盖 SSE 生命周期；进程异常退出或连接关闭也会自动释放。
+        return await self.session.scalar(text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key,42))"),
+                                         {"key": str(thread_id)})
 
     async def add(self, chat_thread: ChatThread) -> None:
         """加入待保存对象；事务提交由 Service 管理。"""

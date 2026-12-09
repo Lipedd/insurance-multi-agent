@@ -23,6 +23,7 @@ export interface UserSummary {
 }
 
 export interface AuthSession {
+  access_token: string;
   user: UserSummary;
 }
 

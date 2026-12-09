@@ -1,0 +1,43 @@
+name: insurance-mall
+services:
+  backend:
+    build: ./agent-service
+    image: insurance-mall-backend:local
+    env_file: ./agent-service/.env
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_DEBUG: "false"
+      DB_HOST: hm-postgres
+      MILVUS_HOST: hm-milvus
+      RAG_MAINTENANCE_ENABLED: "true"
+    volumes:
+      - ./agent-service/data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, /opt/venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    networks: [insurance-net]
+  frontend:
+    build: ./frontend
+    image: insurance-mall-frontend:local
+    ports: ["${MALL_PORT:-8080}:80"]
+    environment:
+      BACKEND_HOST: backend
+      BACKEND_PORT: "8001"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [insurance-net]
+networks:
+  insurance-net:
+    external: true
+    name: ${INSURANCE_NETWORK:-deploy_insurance-net}

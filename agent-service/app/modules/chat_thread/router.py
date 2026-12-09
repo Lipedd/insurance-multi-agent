@@ -1,11 +1,12 @@
+from app.modules.auth.dependencies import CurrentUser
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Response, status
+from fastapi import APIRouter, Depends, Header, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infra.database import get_session
-from .schemas import ChatThreadCreate, ChatThreadResponse
+from .schemas import ChatHistoryResponse, ChatThreadCreate, ChatThreadResponse
 from .service import ChatThreadService
 
 
@@ -13,15 +14,16 @@ router = APIRouter(prefix="/api/v1/chat-threads", tags=["会话管理"])
 
 
 def get_service(
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> ChatThreadService:
-    return ChatThreadService(session)
+    return ChatThreadService(session, request.app.state.agent)
 
 
 @router.post("", response_model=ChatThreadResponse, summary="创建会话")
 async def create_chat_thread(
     request: ChatThreadCreate,
-    user_id: Annotated[int, Header(alias="x-user-id", gt=0)],
+    user_id: CurrentUser,
     service: ChatThreadService = Depends(get_service),
 ) -> ChatThreadResponse:
     return await service.add(user_id, request.title)
@@ -29,17 +31,26 @@ async def create_chat_thread(
 
 @router.get("", response_model=list[ChatThreadResponse], summary="查询会话列表")
 async def list_chat_threads(
-    user_id: Annotated[int, Header(alias="x-user-id", gt=0)],
+    user_id: CurrentUser,
     service: ChatThreadService = Depends(get_service),
 ) -> list[ChatThreadResponse]:
     return await service.list_by_user(user_id)
+
+
+@router.get("/{thread_id}/messages", response_model=ChatHistoryResponse, summary="查询会话历史")
+async def get_chat_history(
+    thread_id: UUID,
+    user_id: CurrentUser,
+    service: ChatThreadService = Depends(get_service),
+) -> ChatHistoryResponse:
+    return await service.get_history(thread_id, user_id)
 
 
 @router.patch("/{thread_id}", response_model=ChatThreadResponse, summary="重命名会话")
 async def rename_chat_thread(
     thread_id: UUID,
     request: ChatThreadCreate,
-    user_id: Annotated[int, Header(alias="x-user-id", gt=0)],
+    user_id: CurrentUser,
     service: ChatThreadService = Depends(get_service),
 ) -> ChatThreadResponse:
     return await service.rename(thread_id, user_id, request.title)
@@ -50,7 +61,7 @@ async def rename_chat_thread(
 )
 async def delete_chat_thread(
     thread_id: UUID,
-    user_id: Annotated[int, Header(alias="x-user-id", gt=0)],
+    user_id: CurrentUser,
     service: ChatThreadService = Depends(get_service),
 ) -> Response:
     await service.delete(thread_id, user_id)
